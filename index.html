@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pixel Odyssey AR</title>
+    <!-- โหลดไลบรารีของ MediaPipe สำหรับจับภาพกล้องและตรวจจับมือ AI -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <!-- โหลด Tailwind CSS สำหรับจัดการความสวยงามของ UI -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background-color: #111; 
+            font-family: 'Courier New', Courier, monospace; 
+            touch-action: none; /* ป้องกันการเลื่อนจอในมือถือ */
+        }
+        canvas { 
+            display: block; 
+            width: 100vw; 
+            height: 100vh; 
+            object-fit: cover; 
+        }
+        #videoElement { display: none; } /* ซ่อนแท็ก video ไว้ เพราะเราจะวาดลง canvas แทน */
+        
+        /* สไตล์สำหรับตัวหนังสือแนวเกมเรโทร */
+        .pixel-text { 
+            text-shadow: 2px 2px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; 
+        }
+        
+        @keyframes gradientBG {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        
+        @keyframes gridMove {
+            0% { transform: translateY(0); }
+            100% { transform: translateY(40px); }
+        }
+
+        .overlay-screen {
+            position: absolute; 
+            top: 0; left: 0; 
+            width: 100%; height: 100%;
+            /* สีพื้นหลังแบบอวกาศขยับได้ */
+            background: linear-gradient(-45deg, #0a0815, #1d1135, #0c1631, #060c17);
+            background-size: 400% 400%;
+            animation: gradientBG 15s ease infinite;
+            display: flex; flex-direction: column;
+            justify-content: center; align-items: center; 
+            color: white; z-index: 50;
+            overflow: hidden;
+        }
+
+        /* ตารางไซเบอร์เลื่อนได้ (Moving Cyber Grid) */
+        .overlay-screen::before {
+            content: ""; position: absolute;
+            top: -40px; left: 0; right: 0; height: calc(100% + 40px);
+            background: 
+                repeating-linear-gradient(0deg, transparent, transparent 39px, rgba(74, 222, 128, 0.15) 40px),
+                repeating-linear-gradient(90deg, transparent, transparent 39px, rgba(74, 222, 128, 0.15) 40px);
+            animation: gridMove 3s linear infinite;
+            pointer-events: none; z-index: 1;
+        }
+
+        /* เอฟเฟกต์เส้นหน้าจอทีวีเก่า (CRT Scanlines) */
+        .overlay-screen::after {
+            content: ""; position: absolute;
+            top: 0; left: 0; right: 0; bottom: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.3) 50%);
+            background-size: 100% 4px;
+            pointer-events: none; z-index: 2;
+        }
+
+        /* ดันคอนเทนต์ทุกอย่างให้ลอยอยู่เหนือเอฟเฟกต์พื้นหลัง */
+        .overlay-screen > * {
+            position: relative; z-index: 10;
+        }
+        
+        .floating-title {
+            animation: float 3s ease-in-out infinite;
+        }
+        
+        .pixel-btn {
+            background: #4ade80; color: #000; padding: 15px 30px; font-size: 1.5rem;
+            font-weight: bold; border: 4px solid #fff; cursor: pointer; text-transform: uppercase;
+            box-shadow: inset -4px -4px 0px rgba(0,0,0,0.2); transition: transform 0.1s;
+            border-radius: 8px;
+            margin-top: 20px;
+        }
+        .pixel-btn:active { transform: scale(0.95); }
+        .pixel-btn-restart { background: #facc15; } /* สีปุ่มเริ่มใหม่ */
+    </style>
+</head>
+<body>
+    <!-- หน้าจอเริ่มต้น -->
+    <div id="startScreen" class="overlay-screen">
+        <div class="floating-title mt-2">
+            <h1 class="text-6xl sm:text-7xl font-bold mb-2 text-green-400 pixel-text text-center tracking-widest">
+                PIXEL ODYSSEY
+            </h1>
+            <p class="text-2xl sm:text-3xl text-white pixel-text text-center mb-8 font-bold tracking-widest text-blue-300">
+                ⭐ AR WEB GAME ⭐
+            </p>
+        </div>
+        
+        <div class="retro-panel p-6 sm:p-8 mb-8 text-lg sm:text-xl text-center space-y-4 pixel-text max-w-xl mx-4">
+            <h2 class="text-3xl text-yellow-300 mb-4 border-b-4 border-dashed border-green-500 pb-3 font-bold">🎯 ภารกิจของคุณ</h2>
+            <p class="flex items-center justify-center gap-3"><span class="text-3xl">✋</span> ขยับมือหน้ากล้องเพื่อบังคับทิศทาง</p>
+            <p class="flex items-center justify-center gap-3"><span class="text-3xl">💎</span> <strong>เก็บเพชรให้ครบตามเป้าหมาย!</strong></p>
+            <p class="flex items-center justify-center gap-3 text-red-400"><span class="text-3xl">💀</span> <strong>ระวังหัวกะโหลก! ชนแล้วเสียชีวิต</strong></p>
+        </div>
+
+        <div id="levelSelection" class="flex flex-col sm:flex-row gap-6 justify-center items-center w-full px-4">
+            <button onclick="selectLevel('easy')" class="pixel-btn flex flex-col items-center min-w-[160px]">
+                <span class="text-2xl mb-1">ด่านง่าย</span>
+                <span class="text-sm bg-black/20 px-3 py-1 rounded-full text-green-900 border border-green-700">25 เพชร</span>
+            </button>
+            <button onclick="selectLevel('medium')" class="pixel-btn pixel-btn-medium flex flex-col items-center min-w-[160px]">
+                <span class="text-2xl mb-1">ด่านกลาง</span>
+                <span class="text-sm bg-black/20 px-3 py-1 rounded-full text-yellow-900 border border-yellow-700">100 เพชร</span>
+            </button>
+            <button onclick="selectLevel('hard')" class="pixel-btn pixel-btn-hard flex flex-col items-center min-w-[160px]">
+                <span class="text-2xl mb-1">ด่านยาก</span>
+                <span class="text-sm bg-black/20 px-3 py-1 rounded-full text-red-100 border border-red-300">500 เพชร</span>
+            </button>
+        </div>
+        
+        <p class="mt-8 text-sm text-gray-400 bg-black/50 px-5 py-2 rounded-full border border-gray-600 shadow-lg">* กรุณาอนุญาตการเข้าถึงกล้องเว็บแคม *</p>
+        
+        <p class="mt-6 text-2xl text-yellow-400 font-bold pixel-text animate-pulse" id="loadingText" style="display: none;">
+            ⏳ กำลังโหลด AI และเปิดกล้อง...
+        </p>
+    </div>
+
+    <!-- หน้าจอจบเกม / ชนะ (ซ่อนไว้ก่อน) -->
+    <div id="gameOverScreen" class="overlay-screen" style="display: none; background: rgba(0, 0, 0, 0.9) !important; background-image: none !important;">
+        <h1 id="endTitle" class="text-7xl font-bold mb-4 pixel-text text-center text-red-500 floating-title">GAME OVER</h1>
+        <div class="text-2xl text-center space-y-4 pixel-text">
+            <p id="endSubtitle" class="text-xl">คุณถูกวิญญาณร้ายกลืนกิน!</p>
+            <div class="retro-panel p-6 mt-6 border-yellow-500">
+                <p class="text-yellow-300 mb-2">เพชรที่รวบรวมได้: <br><span id="endCrystals" class="text-5xl text-white">0</span> <span class="text-2xl text-gray-400">/ <span id="endTarget">25</span></span></p>
+                <p class="text-blue-300 border-t-2 border-dashed border-gray-600 pt-4 mt-2">คะแนนรวม: <span id="endScore" class="text-white text-3xl">0</span></p>
+            </div>
+        </div>
+        <div class="flex flex-col sm:flex-row gap-4 mt-8">
+            <button id="restartBtn" class="pixel-btn pixel-btn-medium w-full sm:w-auto">🔄 เล่นซ้ำด่านเดิม</button>
+            <button id="menuBtn" class="pixel-btn pixel-btn-menu w-full sm:w-auto">🏠 กลับเมนูหลัก</button>
+        </div>
+    </div>
+
+    <!-- ส่วนแสดงผล -->
+    <video id="videoElement" autoplay playsinline></video>
+    <audio id="applauseSound" src="https://actions.google.com/sounds/v1/crowds/light_applause.ogg" preload="auto"></audio>
+    <audio id="hitSound" src="https://actions.google.com/sounds/v1/impacts/crash.ogg" preload="auto"></audio>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const videoElement = document.getElementById('videoElement');
+
+        ctx.imageSmoothingEnabled = false;
+
+        // ปรับขนาด Canvas ให้เต็มจอ
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // ตัวแปรควบคุมระบบเกม
+        let isPlaying = false;
+        let isGameOver = false;
+        let isVictory = false;
+        let camera = null;
+        
+        // ตำแหน่งมือเริ่มต้น (กลางจอ)
+        let handX = canvas.width / 2;
+        let handY = canvas.height / 2;
+
+        // ข้อมูลระดับความยาก
+        let currentLevel = 'easy';
+        const levelConfig = {
+            // ปรับ enemySpawn ให้น้อยลง (จากเดิม 0.03, 0.05, 0.08)
+            easy: { crystals: 25, enemySpawn: 0.015, itemSpawn: 0.05, speed: 3 },
+            medium: { crystals: 100, enemySpawn: 0.025, itemSpawn: 0.08, speed: 4 },
+            hard: { crystals: 500, enemySpawn: 0.04, itemSpawn: 0.15, speed: 5 }
+        };
+
+        // ข้อมูลผู้เล่น
+        const player = {
+            x: canvas.width / 2,
+            y: canvas.height - 150,
+            hp: 3,
+            maxHp: 3,
+            score: 0,
+            crystals: 0,
+            targetCrystals: 25, // ค่าเริ่มต้น
+            magnetRadius: 150 // รัศมีดูดเพชร (กว้างขึ้นเพื่อให้เก็บง่าย)
+        };
+
+        // อาร์เรย์สำหรับเก็บวัตถุที่ตกลงมาและเอฟเฟกต์
+        let enemies = []; // หัวกะโหลก
+        let items = [];   // เพชร
+        let particles = []; // เอฟเฟกต์ระเบิด/แสง
+
+        // ความเร็วของเกม
+        let gameSpeed = 3; 
+
+        function playSound(type) {
+            let soundId = type === 'win' ? 'applauseSound' : 'hitSound';
+            const sound = document.getElementById(soundId);
+            if(sound) {
+                const clone = sound.cloneNode();
+                clone.volume = type === 'win' ? 0.6 : 0.3;
+                clone.play().catch(e => console.log("Audio play blocked:", e));
+            }
+        }
+
+        // --- ตั้งค่า MediaPipe Hands ---
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1, // ใช้แค่มือเดียวในการบังคับ
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.5
+        });
+
+        // เมื่อ AI จับภาพมือได้
+        hands.onResults((results) => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                // ใช้จุดที่ 9 (โคนนิ้วกลาง) เป็นจุดกึ่งกลางอ้างอิง
+                handX = (1 - landmarks[9].x) * canvas.width; // กลับแกน X ให้เป็นกระจก
+                handY = landmarks[9].y * canvas.height;      // แกน Y ขึ้นลงตามจริง
+            }
+        });
+
+        // --- จัดการเลือกระดับและเริ่มเกม ---
+        async function selectLevel(level) {
+            currentLevel = level;
+            const config = levelConfig[level];
+            player.targetCrystals = config.crystals;
+            gameSpeed = config.speed;
+            
+            document.getElementById('loadingText').style.display = 'block';
+            document.getElementById('levelSelection').style.display = 'none';
+            
+            if (!camera) {
+                camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        if(isPlaying && !isGameOver && !isVictory) {
+                            await hands.send({image: videoElement});
+                        }
+                    },
+                    width: 640,
+                    height: 480
+                });
+
+                try {
+                    await camera.start();
+                } catch (error) {
+                    alert("ไม่สามารถเปิดกล้องได้ กรุณาตรวจสอบการอนุญาตใช้งานกล้องบนเบราว์เซอร์");
+                    document.getElementById('loadingText').style.display = 'none';
+                    document.getElementById('levelSelection').style.display = 'flex';
+                    return;
+                }
+            }
+            
+            // เริ่มเกมและซ่อนหน้าต่างเมนู
+            document.getElementById('startScreen').style.display = 'none';
+            document.getElementById('loadingText').style.display = 'none';
+            document.getElementById('levelSelection').style.display = 'flex'; // รีเซ็ตไว้เผื่อกลับมาหน้าแรก
+            
+            resetGame();
+            if (!isPlaying) {
+                isPlaying = true;
+                gameLoop(); // เริ่มรันลูปเกมใหม่
+            }
+        }
+
+        // --- ฟังก์ชันรีเซ็ตค่าต่างๆ ---
+        function resetGame() {
+            player.hp = player.maxHp;
+            player.score = 0;
+            player.crystals = 0;
+            player.x = canvas.width / 2;
+            player.y = canvas.height - 150;
+            
+            enemies = [];
+            items = [];
+            particles = [];
+            
+            isGameOver = false;
+            isVictory = false;
+            document.getElementById('gameOverScreen').style.display = 'none';
+        }
+
+        // --- จัดการปุ่มในหน้าจบเกม ---
+        document.getElementById('restartBtn').addEventListener('click', resetGame);
+        
+        document.getElementById('menuBtn').addEventListener('click', () => {
+            document.getElementById('gameOverScreen').style.display = 'none';
+            document.getElementById('startScreen').style.display = 'flex';
+            isPlaying = false; // หยุดลูปเกมขณะอยู่หน้าเมนู
+        });
+
+        // --- ฟังก์ชันแสดงหน้าต่างจบเกม/ชนะ ---
+        function showGameOver(isWin) {
+            isGameOver = !isWin;
+            isVictory = isWin;
+            
+            const screen = document.getElementById('gameOverScreen');
+            const title = document.getElementById('endTitle');
+            const subtitle = document.getElementById('endSubtitle');
+            
+            document.getElementById('endCrystals').innerText = player.crystals;
+            document.getElementById('endTarget').innerText = player.targetCrystals;
+            document.getElementById('endScore').innerText = player.score;
+            
+            if (isWin) {
+                title.innerText = "VICTORY!";
+                title.className = "text-6xl font-bold mb-4 pixel-text text-center text-green-400";
+                subtitle.innerText = "คุณรวบรวมเพชรสำเร็จแล้ว เยี่ยมมาก!";
+                subtitle.className = "text-green-200";
+                playSound('win');
+            } else {
+                title.innerText = "GAME OVER";
+                title.className = "text-6xl font-bold mb-4 pixel-text text-center text-red-500";
+                subtitle.innerText = "คุณถูกกะโหลกปีศาจโจมตีจนหมดสติ...";
+                subtitle.className = "text-red-300";
+            }
+            
+            screen.style.display = 'flex';
+        }
+
+        // --- ระบบเกมลอจิก ---
+        function updateGameLogic() {
+            if (isGameOver || isVictory) return; // ถ้าจบเกมแล้วให้หยุดคำนวณทันที
+
+            // 1. เคลื่อนที่ตัวละครตามมือแบบอิสระ (Smooth Lerp)
+            player.x += (handX - player.x) * 0.15;
+            player.y += (handY - player.y) * 0.15;
+            
+            // ป้องกันตัวละครหลุดขอบจอ 4 ด้าน
+            if(player.x < 40) player.x = 40;
+            if(player.x > canvas.width - 40) player.x = canvas.width - 40;
+            if(player.y < 40) player.y = 40;
+            if(player.y > canvas.height - 40) player.y = canvas.height - 40;
+
+            const config = levelConfig[currentLevel];
+
+            // 2. สุ่มเกิดศัตรู (💀 กะโหลกเท่านั้น) - อิงตามความยาก
+            if (Math.random() < config.enemySpawn) {
+                enemies.push({
+                    type: "SKELETON",
+                    x: Math.random() * (canvas.width - 100) + 50,
+                    y: -50,
+                    speed: Math.random() * 1.5 + 0.5 // ปรับความเร็วพื้นฐานให้ช้าลงอย่างเห็นได้ชัด (เดิม Math.random() * 3 + 2)
+                });
+            }
+
+            // 3. สุ่มเกิดเพชร (💎 เท่านั้น) - อิงตามความยาก
+            if (Math.random() < config.itemSpawn) {
+                items.push({
+                    type: "CRYSTAL",
+                    x: Math.random() * (canvas.width - 100) + 50,
+                    y: -50,
+                    speed: Math.random() * 2 + 1
+                });
+            }
+
+            // 4. อัปเดตศัตรู (กะโหลก)
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                let enemy = enemies[i];
+                // ลดตัวคูณ gameSpeed ลง เพื่อไม่ให้กะโหลกพุ่งเร็วเกินไปแม้จะเล่นในด่านระดับยาก (เดิม * 0.5)
+                enemy.y += enemy.speed + (gameSpeed * 0.25);
+
+                // ตรวจสอบการชนกับผู้เล่น
+                if (Math.abs(enemy.x - player.x) < 45 && Math.abs(enemy.y - player.y) < 45) {
+                    player.hp--;          // ลดเลือด
+                    createExplosion(player.x, player.y, ["#ff0000", "#ff5500"]); // เอฟเฟกต์เลือด
+                    playSound('hit');
+                    enemies.splice(i, 1); // ลบกะโหลกที่ชนทิ้ง
+                    
+                    if (player.hp <= 0) {
+                        showGameOver(false); // เรียกหน้า Game Over
+                    }
+                    continue;
+                }
+
+                // ลบกะโหลกที่ตกขอบจอด้านล่าง
+                if (enemy.y > canvas.height + 50) {
+                    enemies.splice(i, 1);
+                }
+            }
+
+            // 5. อัปเดตไอเท็ม (เพชร)
+            for (let i = items.length - 1; i >= 0; i--) {
+                let item = items[i];
+                
+                // คำนวณระยะห่างระหว่างผู้เล่นกับเพชร
+                let dist = Math.hypot(player.x - item.x, player.y - item.y);
+                
+                // ระบบแม่เหล็ก: ถ้าเพชรอยู่ในรัศมี จะพุ่งเข้าหาผู้เล่น
+                if (dist < player.magnetRadius) {
+                    item.x += (player.x - item.x) * 0.15; // ดูดเข้าหาแกน X
+                    item.y += (player.y - item.y) * 0.15; // ดูดเข้าหาแกน Y
+                } else {
+                    item.y += item.speed + (gameSpeed * 0.3); // ตกตามแรงโน้มถ่วงปกติ
+                }
+
+                // ตรวจสอบการเก็บเพชร
+                if (Math.abs(item.x - player.x) < 45 && Math.abs(item.y - player.y) < 45) {
+                    player.crystals++;
+                    player.score += 150;
+                    createExplosion(player.x, player.y, ["#00ffff", "#ffffff"]);
+                    items.splice(i, 1);
+
+                    // เช็คเงื่อนไขชนะ
+                    if (player.crystals >= player.targetCrystals) {
+                        showGameOver(true); // เรียกหน้า Victory
+                    }
+                } 
+                // ลบเพชรที่ตกขอบ
+                else if (item.y > canvas.height + 50) {
+                    items.splice(i, 1);
+                }
+            }
+
+            // 6. อัปเดต Particles (เอฟเฟกต์)
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life--;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        function createExplosion(x, y, colors) {
+            for(let i=0; i<15; i++) {
+                particles.push({
+                    x: x, y: y,
+                    vx: (Math.random() - 0.5) * 15,
+                    vy: (Math.random() - 0.5) * 15,
+                    life: Math.random() * 20 + 10,
+                    color: colors[Math.floor(Math.random() * colors.length)],
+                    size: Math.random() * 5 + 2
+                });
+            }
+        }
+
+        // --- ระบบวาดภาพหน้าจอ ---
+        function draw() {
+            // 1. วาดพื้นหลังกล้อง (สลับซ้าย-ขวาให้เหมือนกระจก)
+            ctx.save();
+            ctx.scale(-1, 1);
+            ctx.drawImage(videoElement, -canvas.width, 0, canvas.width, canvas.height);
+            ctx.restore();
+
+            // เพิ่มฟิลเตอร์สีเข้มเพื่อให้มองเห็นกราฟิกเกมชัดขึ้น
+            ctx.fillStyle = "rgba(10, 10, 30, 0.4)";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+
+            // 2. วาดเพชร
+            ctx.font = "40px Arial";
+            items.forEach(item => {
+                ctx.fillText("💎", item.x, item.y);
+            });
+
+            // 3. วาดศัตรู (กะโหลก)
+            ctx.font = "50px Arial";
+            enemies.forEach(enemy => {
+                ctx.fillText("💀", enemy.x, enemy.y);
+            });
+
+            // 4. วาดตัวละครผู้เล่น
+            let playerIcon = "🧙‍♂️";
+            if (isVictory) {
+                playerIcon = "🏆"; // เปลี่ยนเป็นถ้วยรางวัลเมื่อชนะ
+            } else if (isGameOver) {
+                playerIcon = "👻"; // เปลี่ยนเป็นผีเมื่อแพ้
+            }
+            
+            ctx.font = "70px Arial";
+            ctx.fillText(playerIcon, player.x, player.y);
+
+            // 5. วาด Particles เอฟเฟกต์
+            particles.forEach(p => {
+                ctx.fillStyle = p.color;
+                ctx.beginPath();
+                ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // 6. วาด UI (หลอดเลือด, คะแนน)
+            drawUI();
+        }
+
+        function drawUI() {
+            ctx.font = "bold 24px 'Courier New'";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "top";
+            
+            // วาดแถบ HP (หัวใจ 3 ดวง)
+            ctx.fillStyle = "#fff";
+            ctx.fillText("HP: ", 20, 30);
+            for(let i=0; i < player.maxHp; i++) {
+                ctx.fillStyle = i < player.hp ? "#ff2a2a" : "#444"; // สีแดงถ้ามีเลือด สีเทาถ้าเสียเลือด
+                ctx.fillRect(70 + (i * 35), 25, 30, 30);
+                
+                // ใส่กรอบตกแต่ง
+                ctx.strokeStyle = "#fff";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(70 + (i * 35), 25, 30, 30);
+            }
+
+            // วาดเพชรเป้าหมาย
+            ctx.fillStyle = "#00ffff";
+            ctx.fillText(`💎 CRYSTALS: ${player.crystals} / ${player.targetCrystals}`, 20, 80);
+            
+            // วาดคะแนน
+            ctx.fillStyle = "#ffdd00";
+            ctx.fillText(`SCORE: ${player.score.toString().padStart(6, '0')}`, 20, 120);
+
+            // ถ้าเกมจบ/ชนะ ให้พื้นหลังมืดลงระดับหนึ่งเพื่อเน้นหน้าต่างที่โผล่ขึ้นมา
+            if (isGameOver || isVictory) {
+                ctx.fillStyle = "rgba(0,0,0,0.5)";
+                ctx.fillRect(0,0, canvas.width, canvas.height);
+            }
+        }
+
+        // ลูปหลักของเกม (รันซ้ำทุกเฟรมเรท)
+        function gameLoop() {
+            if(isPlaying) {
+                updateGameLogic();
+                draw();
+                requestAnimationFrame(gameLoop);
+            }
+        }
+    </script>
+</body>
+</html>
